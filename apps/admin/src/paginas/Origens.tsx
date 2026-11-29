@@ -41,19 +41,32 @@ export function Origens({ podeEditar }: { podeEditar: boolean }) {
 
   return (
     <>
-      <h1>Como conheceu</h1>
-      <p className="pedido-detalhe">Origens perguntadas no orçamento, no site e no atendimento.</p>
+      <header className="pagina-topo">
+        <div>
+          <h1>Como conheceu</h1>
+          <p className="descricao">Origens perguntadas no orçamento, no site e no atendimento.</p>
+        </div>
+      </header>
       {podeEditar && (
-        <div className="linha-busca">
-          <input value={nome} placeholder="Nova origem" onChange={(e) => setNome(e.target.value)} />
-          <button type="button" onClick={adicionar}>Incluir</button>
+        <div className="bloco">
+          <div className="form-linha">
+            <label>
+              Nova origem
+              <input value={nome} placeholder="Indicação, Instagram…" onChange={(e) => setNome(e.target.value)} />
+            </label>
+            <button type="button" onClick={adicionar}>Incluir</button>
+          </div>
         </div>
       )}
       {erro && <p className="erro">{erro}</p>}
       {origens === null && !erro && <p>Carregando…</p>}
-      {origens?.length === 0 && <p>Nenhuma origem cadastrada.</p>}
+      {origens?.length === 0 && (
+        <div className="vazio">
+          <p className="vazio-titulo">Nenhuma origem cadastrada</p>
+        </div>
+      )}
       {!!origens?.length && (
-        <div className="bloco">
+        <div className="bloco bloco-tabela">
           <table className="tabela">
             <thead>
               <tr>

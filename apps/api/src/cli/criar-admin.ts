@@ -1,13 +1,13 @@
 // Cria ou redefine um usuário do painel. Sem senha informada, gera uma aleatória.
-//   node apps/api/dist/cli/criar-admin.js <email> "<nome>" [admin|atendente]
+//   node apps/api/dist/cli/criar-admin.js <email> "<nome>" [admin|atendente|operador]
 import { gerarHash, gerarSenhaAleatoria } from "../admin/senha.js";
 import { pool } from "../db.js";
 import { migrar } from "../migracoes.js";
 
 const [email, nome, perfil = "admin"] = process.argv.slice(2);
 
-if (!email || !nome || !["admin", "atendente"].includes(perfil)) {
-  console.error('Uso: criar-admin <email> "<nome>" [admin|atendente]');
+if (!email || !nome || !["admin", "atendente", "operador"].includes(perfil)) {
+  console.error('Uso: criar-admin <email> "<nome>" [admin|atendente|operador]');
   process.exit(1);
 }
 

@@ -89,7 +89,7 @@ export function Calcular() {
   if (!catalogo || !unidade) {
     return (
       <>
-        <h1>Calcular preço</h1>
+        <h1>Orçamento</h1>
         {erro && <p className="erro">{erro}</p>}
       </>
     );
@@ -108,8 +108,12 @@ export function Calcular() {
 
   return (
     <div className="calcular">
-      <h1>Calcular preço</h1>
-      <p className="descricao">Mesmo cálculo usado no WhatsApp e no site, com os preços salvos agora.</p>
+      <header className="pagina-topo">
+        <div>
+          <h1>Orçamento</h1>
+          <p className="descricao">Mesmo cálculo do WhatsApp e do site, com os preços salvos agora.</p>
+        </div>
+      </header>
 
       <div className="calcular-grade">
         <div>

@@ -1,7 +1,48 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { pool } from "../db.js";
 import { normalizarTelefone } from "../whatsapp/cliente.js";
-import { exigirSessao } from "./auth.js";
+import { encerrarSessoes, exigirSessao } from "./auth.js";
+import { gerarHash, gerarSenhaAleatoria } from "./senha.js";
+
+type Papel = "admin" | "atendente" | "operador";
+
+function soAdmin(req: FastifyRequest, reply: FastifyReply): boolean {
+  if (req.usuario!.role === "admin") return true;
+  reply.code(403).send({ erro: "Só administradores alteram usuários." });
+  return false;
+}
+
+function nomeUsuario(valor: unknown): string {
+  const nome = typeof valor === "string" ? valor.trim() : "";
+  if (nome.length < 2) throw new Error("Informe o nome.");
+  if (nome.length > 120) throw new Error("O nome passou de 120 caracteres.");
+  return nome;
+}
+
+function emailUsuario(valor: unknown): string {
+  const email = typeof valor === "string" ? valor.trim().toLowerCase() : "";
+  if (email.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Informe um e-mail válido.");
+  return email;
+}
+
+function papelUsuario(valor: unknown): Papel {
+  if (valor === "admin" || valor === "atendente" || valor === "operador") return valor;
+  throw new Error("Escolha administrador, atendente ou operador.");
+}
+
+function senhaInformada(valor: unknown): string | null {
+  if (typeof valor !== "string" || valor.trim() === "") return null;
+  const senha = valor.normalize("NFKC");
+  if (senha.length < 8) throw new Error("A senha precisa ter pelo menos 8 caracteres.");
+  if (senha.length > 200) throw new Error("A senha passou de 200 caracteres.");
+  return senha;
+}
+
+function rotuloPapel(papel: string): string {
+  if (papel === "admin") return "Administrador";
+  if (papel === "operador") return "Operador";
+  return "Atendente";
+}
 
 function telefoneOuNulo(valor: unknown): string | null {
   if (typeof valor !== "string" || !valor.trim()) return null;
@@ -169,10 +210,105 @@ export async function rotasCadastros(app: FastifyInstance): Promise<void> {
         id: Number(r.id),
         nome: r.name,
         email: r.email,
-        papel: r.role === "admin" ? "Administrador" : "Atendente",
+        perfil: r.role === "admin" || r.role === "operador" ? r.role : "atendente",
+        papel: rotuloPapel(r.role),
         ativo: r.active,
         ultimo_acesso: r.last_login_at?.toISOString() ?? null,
       })),
     };
   });
+
+  app.post<{ Body: { nome?: unknown; email?: unknown; perfil?: unknown; senha?: unknown } }>("/admin/api/usuarios", async (req, reply) => {
+    if (!soAdmin(req, reply)) return;
+    try {
+      const nome = nomeUsuario(req.body?.nome);
+      const email = emailUsuario(req.body?.email);
+      const perfil = papelUsuario(req.body?.perfil);
+      const gerada = senhaInformada(req.body?.senha) === null;
+      const senha = senhaInformada(req.body?.senha) ?? gerarSenhaAleatoria();
+      const { rows } = await pool.query<{ id: string }>(
+        `insert into admin_users (name, email, password_hash, role)
+         values ($1, $2, $3, $4)
+         returning id`,
+        [nome, email, await gerarHash(senha), perfil],
+      );
+      return reply.code(201).send({
+        id: Number(rows[0]!.id),
+        nome,
+        email,
+        perfil,
+        papel: rotuloPapel(perfil),
+        ativo: true,
+        senha,
+        gerada,
+      });
+    } catch (err) {
+      const codigo = err && typeof err === "object" && "code" in err ? String(err.code) : "";
+      if (codigo === "23505") return reply.code(409).send({ erro: "Já existe um usuário com esse e-mail." });
+      return reply.code(400).send({ erro: err instanceof Error ? err.message : "Não foi possível criar o usuário." });
+    }
+  });
+
+  app.patch<{ Params: { id: string }; Body: { ativo?: unknown; perfil?: unknown; senha?: unknown; gerar_senha?: unknown } }>(
+    "/admin/api/usuarios/:id",
+    async (req, reply) => {
+      if (!soAdmin(req, reply)) return;
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id < 1) return reply.code(400).send({ erro: "Usuário inválido." });
+      const proprio = id === Number(req.usuario!.id);
+      if (proprio && req.body?.ativo === false) return reply.code(400).send({ erro: "Você não pode desativar o próprio acesso." });
+
+      let perfil: Papel;
+      let ativo: boolean;
+      let novaSenha: string | null;
+      const client = await pool.connect();
+      try {
+        await client.query("begin");
+        const atual = await client.query<{ role: Papel; active: boolean }>(
+          "select role, active from admin_users where id = $1 for update",
+          [id],
+        );
+        const row = atual.rows[0];
+        if (!row) {
+          await client.query("rollback");
+          return reply.code(404).send({ erro: "Usuário não encontrado." });
+        }
+
+        perfil = req.body?.perfil === undefined ? row.role : papelUsuario(req.body.perfil);
+        ativo = typeof req.body?.ativo === "boolean" ? req.body.ativo : row.active;
+        novaSenha = req.body?.gerar_senha === true ? gerarSenhaAleatoria() : senhaInformada(req.body?.senha);
+        const segueAdmin = perfil === "admin" && ativo;
+        if (row.role === "admin" && row.active && !segueAdmin) {
+          const outros = await client.query<{ n: number }>(
+            "select count(*)::int as n from admin_users where role = 'admin' and active and id <> $1",
+            [id],
+          );
+          if ((outros.rows[0]?.n ?? 0) === 0) {
+            await client.query("rollback");
+            return reply.code(400).send({ erro: "Precisa restar um administrador ativo." });
+          }
+        }
+
+        await client.query(
+          `update admin_users
+              set role = $2,
+                  active = $3,
+                  password_hash = coalesce($4, password_hash),
+                  failed_attempts = case when $4 is not null or $3 then 0 else failed_attempts end,
+                  locked_until = case when $4 is not null or $3 then null else locked_until end
+            where id = $1`,
+          [id, perfil, ativo, novaSenha ? await gerarHash(novaSenha) : null],
+        );
+        await client.query("commit");
+      } catch (err) {
+        await client.query("rollback").catch(() => {});
+        return reply.code(400).send({ erro: err instanceof Error ? err.message : "Não foi possível salvar." });
+      } finally {
+        client.release();
+      }
+
+      if (!ativo || novaSenha) await encerrarSessoes(id, proprio && ativo ? req.cookies.tapete_sessao : undefined);
+      return { id, perfil, papel: rotuloPapel(perfil), ativo, senha: novaSenha };
+    },
+  );
 }

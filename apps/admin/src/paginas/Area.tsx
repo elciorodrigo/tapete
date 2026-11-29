@@ -1,9 +1,13 @@
 export function Area({ titulo, texto, colunas }: { titulo: string; texto: string; colunas: string[] }) {
   return (
     <>
-      <h1>{titulo}</h1>
-      <p className="pedido-detalhe">{texto}</p>
-      <div className="bloco">
+      <header className="pagina-topo">
+        <div>
+          <h1>{titulo}</h1>
+          <p className="descricao">{texto}</p>
+        </div>
+      </header>
+      <div className="bloco bloco-tabela">
         <table className="tabela">
           <thead>
             <tr>
@@ -33,7 +37,12 @@ const RELATORIOS = [
 export function Relatorios() {
   return (
     <>
-      <h1>Relatórios</h1>
+      <header className="pagina-topo">
+        <div>
+          <h1>Relatórios</h1>
+          <p className="descricao">Agendamentos, atendimentos, produção e itens.</p>
+        </div>
+      </header>
       <div className="grade-rede">
         {RELATORIOS.map(([nome, texto]) => (
           <section className="bloco" key={nome}>

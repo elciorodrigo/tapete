@@ -127,15 +127,16 @@ export function Precos({ podeEditar }: { podeEditar: boolean }) {
 
   return (
     <div className="precos">
-      <div className="titulo-linha">
-        <h1>Tipos de serviço</h1>
-        {versao && (
-          <p className="versao">
-            Última alteração: {dataHora(versao.atualizado_em)}
-            {versao.atualizado_por ? ` por ${versao.atualizado_por}` : " (importado do arquivo inicial)"}
+      <header className="pagina-topo">
+        <div>
+          <h1>Tipos de serviço</h1>
+          <p className="descricao">
+            {versao
+              ? `Última alteração: ${dataHora(versao.atualizado_em)}${versao.atualizado_por ? ` por ${versao.atualizado_por}` : ""}`
+              : "Preços e cobertura de cada unidade."}
           </p>
-        )}
-      </div>
+        </div>
+      </header>
       {travado && <p className="info">Somente administradores podem alterar os preços.</p>}
 
       <div className="abas-unidades">

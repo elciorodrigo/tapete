@@ -75,6 +75,39 @@ describe("telas do Flow", () => {
     assert.equal(init.tipo, "tela");
     if (init.tipo !== "tela") return;
     assert.equal((init.resposta as { screen: string }).screen, "LOCAL");
+
+    const deNovo = await tratarFluxo(
+      { action: "INIT" },
+      { itens: [{ tipo: "sintetico", formato: "retangular", largura: 2, comprimento: 3, adicionais: [] }], pedidoNumero: "TP-000001", cep: "04001000" },
+      catalogo,
+      "t",
+      cepOk,
+    );
+    assert.equal(deNovo.tipo, "tela");
+    if (deNovo.tipo !== "tela") return;
+    assert.equal(deNovo.estado.pedidoNumero, undefined);
+    assert.equal(deNovo.estado.itens.length, 0);
+  });
+
+  it("trocar o CEP depois de um pedido gravado começa outro orçamento", async () => {
+    const efeito = await tratarFluxo(
+      { action: "data_exchange", data: { step: "CEP", cep: "04001-000" } },
+      {
+        itens: [{ tipo: "sintetico", formato: "retangular", largura: 2, comprimento: 3, adicionais: [] }],
+        pedidoNumero: "TP-000001",
+        cep: "04500000",
+        endereco: { logradouro: "Rua Velha", numero: "1", complemento: "", bairro: "Moema", referencia: "", cidade: "São Paulo", uf: "SP" },
+      },
+      catalogo,
+      "t",
+      cepOk,
+    );
+    assert.equal(efeito.tipo, "tela");
+    if (efeito.tipo !== "tela") return;
+    assert.equal(efeito.estado.pedidoNumero, undefined);
+    assert.equal(efeito.estado.endereco, undefined);
+    assert.equal(efeito.estado.cep, "04001000");
+    assert.equal(efeito.estado.itens.length, 0);
   });
 
   it("manda para fora da área quando o CEP não tem unidade", async () => {
@@ -259,5 +292,24 @@ describe("telas do Flow", () => {
     const resposta = com.resposta("TP-000123") as { screen: string; data: { extension_message_response: { params: { pedido: string } } } };
     assert.equal(resposta.screen, "SUCCESS");
     assert.equal(resposta.data.extension_message_response.params.pedido, "TP-000123");
+
+    const deNovo = await tratarFluxo(
+      { action: "data_exchange", data: { step: "CONFIRMAR", pagamento: "pix", termos: true } },
+      { ...base, pedidoNumero: "TP-000123", pagamento: "pix" },
+      catalogo,
+      "tok",
+      cepOk,
+    );
+    assert.equal(deNovo.tipo, "gravar");
+
+    const repetido = await tratarFluxo(
+      { action: "data_exchange", data: { step: "CONFIRMAR", pagamento: "pix", termos: true } },
+      { ...base, pedidoNumero: "TP-000123", pagamento: "pix" },
+      catalogo,
+      "tok",
+      cepOk,
+      { repetirConfirmacao: true },
+    );
+    assert.equal(repetido.tipo, "tela");
   });
 });

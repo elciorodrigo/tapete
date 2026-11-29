@@ -4,6 +4,7 @@ import cors from "@fastify/cors";
 import Fastify from "fastify";
 import { rotasAuth } from "./admin/auth.js";
 import { rotasCadastros } from "./admin/cadastros.js";
+import { rotasOperacao } from "./admin/operacao.js";
 import { rotasPedidos } from "./admin/pedidos.js";
 import { rotasPrecos } from "./admin/precos.js";
 import { carregarCatalogo, catalogo } from "./catalogo.js";
@@ -13,7 +14,7 @@ import { rotasFlow } from "./flow/rota.js";
 import { rotasWebhook } from "./whatsapp/webhook.js";
 import { migrar } from "./migracoes.js";
 
-const app = Fastify({ logger: true, trustProxy: true, bodyLimit: 1024 * 1024 });
+const app = Fastify({ logger: true, trustProxy: true, bodyLimit: 8 * 1024 * 1024 });
 
 const aplicadas = await migrar(pool);
 if (aplicadas.length) app.log.info({ aplicadas }, "migrações aplicadas");
@@ -28,6 +29,7 @@ await app.register(cookie);
 await app.register(rotasAuth);
 await app.register(rotasPrecos);
 await app.register(rotasPedidos);
+await app.register(rotasOperacao);
 await app.register(rotasCadastros);
 await app.register(rotasWebhook);
 await app.register(rotasFlow);

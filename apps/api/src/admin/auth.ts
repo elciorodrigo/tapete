@@ -9,7 +9,8 @@ const SESSAO_HORAS = 12;
 const MAX_TENTATIVAS = 5;
 const BLOQUEIO_MINUTOS = 15;
 
-export type Usuario = { id: number; name: string; email: string; role: "admin" | "atendente" };
+export type Papel = "admin" | "atendente" | "operador";
+export type Usuario = { id: number; name: string; email: string; role: Papel };
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -18,6 +19,12 @@ declare module "fastify" {
 }
 
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/** Encerra as sessões do usuário. Se `manterToken` vier, a sessão atual continua. */
+export async function encerrarSessoes(userId: number, manterToken?: string): Promise<void> {
+  const manter = manterToken ? hashToken(manterToken) : "";
+  await pool.query("delete from admin_sessions where user_id = $1 and ($2 = '' or token_hash <> $2)", [userId, manter]);
+}
 
 function gravarCookie(reply: FastifyReply, token: string) {
   reply.setCookie(COOKIE, token, {

@@ -115,6 +115,11 @@ function saudacao(nome?: string): string {
     : "Olá! Aqui é a Tapetê. Vamos montar o orçamento do seu tapete.";
 }
 
+function semPedido(estado: EstadoFluxo): EstadoFluxo {
+  const { pedidoNumero: _, ...resto } = estado;
+  return resto;
+}
+
 function tela(screen: string, data: Record<string, unknown>, estado: EstadoFluxo, erro?: string): EfeitoFluxo {
   return {
     tipo: "tela",
@@ -244,6 +249,7 @@ export async function tratarFluxo(
   catalogo: Catalogo,
   flowToken: string,
   consultarCep: (cep: string) => Promise<ResultadoCep>,
+  opcoes?: { repetirConfirmacao?: boolean },
 ): Promise<EfeitoFluxo> {
   if (body.action === "ping") return { tipo: "protocolo", resposta: { data: { status: "active" } } };
 
@@ -251,7 +257,7 @@ export async function tratarFluxo(
   if (data.error) return { tipo: "protocolo", resposta: { data: { acknowledged: true } } };
 
   if (body.action === "INIT") {
-    return tela("LOCAL", { saudacao: saudacao(estado.nome) }, estado);
+    return tela("LOCAL", { saudacao: saudacao() }, estadoInicial());
   }
 
   if (body.action === "BACK") {
@@ -286,7 +292,10 @@ export async function tratarFluxo(
       return tela("LOCAL", local, estado, "Não consegui conferir o CEP agora. Tente de novo.");
     }
     const encontrada = unidadePorCep(catalogo, cep);
-    const proximo = { ...estado, cep, via: consulta.endereco };
+    const cepTrocado = Boolean(estado.cep && estado.cep !== cep);
+    const { pedidoNumero: _pedido, endereco: _endereco, ...resto } = estado;
+    const limpo = cepTrocado ? { nome: estado.nome, itens: [] as ItemFluxo[] } : resto;
+    const proximo = { ...limpo, cep, via: consulta.endereco };
     if (!encontrada) {
       return tela(
         "FORA_AREA",
@@ -320,7 +329,7 @@ export async function tratarFluxo(
       return tela("TAPETE", dadosTapete(unidade), estado, "Escolha o formato do tapete.");
     }
 
-    const proximo = { ...estado, itens: [...estado.itens, item] };
+    const proximo = { ...semPedido(estado), itens: [...estado.itens, item] };
     try {
       const orc = orcamentoDe(proximo, unidade, "balcao");
       return tela("ITENS", { resumo: resumoItens(orc) }, proximo);
@@ -354,7 +363,7 @@ export async function tratarFluxo(
     if (periodo && !catalogo.periodos.some((p) => p.id === periodo)) {
       return tela("ENTREGA", dadosEntrega({ ...estado, nome }, unidade, catalogo), { ...estado, nome }, "Escolha um período de coleta.");
     }
-    const proximo: EstadoFluxo = { ...estado, nome, modalidade, periodo };
+    const proximo: EstadoFluxo = { ...semPedido(estado), nome, modalidade, periodo };
     if (modalidade === "balcao") return tela("PROPOSTA", dadosProposta(proximo, unidade, catalogo), proximo);
 
     const via = await enderecoDoCep(proximo, consultarCep);
@@ -391,7 +400,7 @@ export async function tratarFluxo(
     if (!endereco.logradouro || !endereco.numero || !endereco.bairro) {
       return tela("ENDERECO", base, estado, "Informe rua, número e bairro.");
     }
-    const proximo = { ...estado, modalidade: "coleta" as const, endereco };
+    const proximo = { ...semPedido(estado), modalidade: "coleta" as const, endereco };
     return tela("PROPOSTA", dadosProposta(proximo, unidade, catalogo), proximo);
   }
 
@@ -404,7 +413,7 @@ export async function tratarFluxo(
     if (!catalogo.formas_pagamento.some((f) => f.id === pagamento)) {
       return tela("PROPOSTA", proposta, estado, "Escolha a forma de pagamento.");
     }
-    if (estado.pedidoNumero) {
+    if (opcoes?.repetirConfirmacao && estado.pedidoNumero && estado.pagamento === pagamento) {
       return {
         tipo: "tela",
         estado,

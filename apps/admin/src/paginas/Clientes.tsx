@@ -61,6 +61,7 @@ function ListaClientes() {
   const [telefone, setTelefone] = useState("");
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
+  const [novo, setNovo] = useState(false);
 
   function carregar(q = busca) {
     const url = q.trim() ? `/admin/api/clientes?q=${encodeURIComponent(q.trim())}` : "/admin/api/clientes";
@@ -91,40 +92,56 @@ function ListaClientes() {
 
   return (
     <>
-      <h1>Clientes</h1>
-      <div className="bloco">
-        <h2>Novo cliente</h2>
-        <div className="grade-campos">
-          <label>
-            Nome
-            <input value={nome} onChange={(e) => setNome(e.target.value)} />
-          </label>
-          <label>
-            WhatsApp
-            <input value={telefone} placeholder="DDD e número" onChange={(e) => setTelefone(e.target.value)} />
-          </label>
+      <header className="pagina-topo">
+        <div>
+          <h1>Clientes</h1>
+          <p className="descricao">Quem fez orçamento no WhatsApp ou foi cadastrado pela equipe.</p>
         </div>
-        <button type="button" onClick={cadastrar}>Cadastrar</button>
-        {aviso && <p className="erro">{aviso}</p>}
-      </div>
+        <div className="pagina-acoes">
+          <div className="linha-busca">
+            <input
+              value={busca}
+              placeholder="Buscar nome ou WhatsApp"
+              onChange={(e) => setBusca(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") carregar();
+              }}
+            />
+            <button type="button" className="botao-secundario" onClick={() => carregar()}>Buscar</button>
+          </div>
+          <button type="button" className={novo ? "botao-secundario" : undefined} onClick={() => setNovo((v) => !v)}>
+            {novo ? "Fechar" : "Novo cliente"}
+          </button>
+        </div>
+      </header>
 
-      <div className="linha-busca">
-        <input
-          value={busca}
-          placeholder="Buscar por nome ou WhatsApp"
-          onChange={(e) => setBusca(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") carregar();
-          }}
-        />
-        <button type="button" className="botao-secundario" onClick={() => carregar()}>Buscar</button>
-      </div>
+      {novo && (
+        <div className="bloco">
+          <div className="form-linha">
+            <label>
+              Nome
+              <input value={nome} onChange={(e) => setNome(e.target.value)} />
+            </label>
+            <label>
+              WhatsApp
+              <input value={telefone} placeholder="DDD e número" onChange={(e) => setTelefone(e.target.value)} />
+            </label>
+            <button type="button" onClick={cadastrar}>Cadastrar</button>
+          </div>
+          {aviso && <p className="erro">{aviso}</p>}
+        </div>
+      )}
 
       {erro && <p className="erro">{erro}</p>}
       {clientes === null && !erro && <p>Carregando…</p>}
-      {clientes?.length === 0 && <p>Nenhum cliente encontrado.</p>}
+      {clientes?.length === 0 && (
+        <div className="vazio">
+          <p className="vazio-titulo">Nenhum cliente encontrado</p>
+          <p>Cadastre um cliente ou espere o primeiro orçamento do WhatsApp.</p>
+        </div>
+      )}
       {!!clientes?.length && (
-        <div className="bloco">
+        <div className="bloco bloco-tabela">
           <table className="tabela">
             <thead>
               <tr>
@@ -140,7 +157,7 @@ function ListaClientes() {
                 <tr key={c.id}>
                   <td>
                     <strong>{c.nome}</strong>
-                    <small className="pedido-detalhe">Desde {dataHora(c.criado_em)}</small>
+                    <small>Desde {dataHora(c.criado_em)}</small>
                   </td>
                   <td>{telefoneVisivel(c.telefone)}</td>
                   <td>{c.pedidos}</td>
@@ -208,9 +225,9 @@ function FichaCliente({ id }: { id: number }) {
       </header>
 
       <div className="pedido-grade">
-        <section className="bloco">
+        <section className="bloco bloco-tabela">
           <h2>Pedidos</h2>
-          {ficha.pedidos.length === 0 && <p>Este cliente ainda não tem pedido.</p>}
+          {ficha.pedidos.length === 0 && <p className="descricao">Este cliente ainda não tem pedido.</p>}
           {ficha.pedidos.length > 0 && (
             <table className="tabela">
               <thead>
@@ -226,7 +243,7 @@ function FichaCliente({ id }: { id: number }) {
                   <tr key={p.id}>
                     <td>
                       <strong>{p.numero}</strong>
-                      <small className="pedido-detalhe">{dataHora(p.criado_em)} · {p.modalidade === "coleta" ? "Coleta" : "Retirada na loja"}</small>
+                      <small>{dataHora(p.criado_em)} · {p.modalidade === "coleta" ? "Coleta" : "Retirada na loja"}</small>
                     </td>
                     <td><span className="pedido-status">{p.etapa}</span></td>
                     <td>{centavosBRL(p.total_cents)}</td>

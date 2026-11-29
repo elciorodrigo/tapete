@@ -13,8 +13,12 @@ export function Rede() {
 
   return (
     <>
-      <h1>Rede</h1>
-      <p className="pedido-detalhe">Unidades que atendem o cliente. Preço, cobertura e endereço ficam em Tipos de serviço.</p>
+      <header className="pagina-topo">
+        <div>
+          <h1>Rede</h1>
+          <p className="descricao">Unidades que atendem o cliente. Preço, cobertura e endereço ficam em Tipos de serviço.</p>
+        </div>
+      </header>
       {erro && <p className="erro">{erro}</p>}
       {unidades === null && !erro && <p>Carregando…</p>}
       <div className="grade-rede">

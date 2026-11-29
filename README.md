@@ -13,6 +13,59 @@ Um domínio só, `tapete.solucoesdigitais.io`. O Nginx Proxy Manager aponta para
 | `config/precos.json` | Preços iniciais, importados para o banco só na primeira vez. Depois, os preços são editados no painel (Preços e configurações) |
 | `infra` | Docker Compose (web, API, PostgreSQL) e `.env.example` |
 
+## Como o pedido anda
+
+O cliente pede pelo WhatsApp. O pedido fica em **Pedidos**. As etapas (lavagem, secagem, devolução ou o nome que a lavanderia quiser) são editadas em **Configurações**. Não existe uma tela de menu para cada etapa. Relavagem é voltar o pedido uma etapa, com o motivo. Não há rota nesta etapa.
+
+```mermaid
+sequenceDiagram
+    actor Cliente
+    participant WhatsApp
+    participant API
+    actor Atendente
+    actor Operador
+
+    Cliente->>WhatsApp: Abre o Flow e conclui o orçamento
+    WhatsApp->>API: Envia o pedido cifrado
+    API->>API: Grava o orçamento TP-000001
+    API-->>WhatsApp: Confirma o recebimento
+    Atendente->>API: Abre o pedido e gera as etiquetas
+    API->>API: Cada tapete vira TP-000001-1 e o pedido entra na primeira etapa
+    API-->>WhatsApp: Avisa com a mensagem dessa etapa
+    Operador->>API: Tira a foto e passa para a secagem
+    API-->>WhatsApp: Avisa a secagem quando todos os tapetes chegam nela
+    alt Algum problema na lavagem ou na secagem
+        Operador->>API: Relavar, com o motivo
+        API->>API: A peça volta para a lavagem
+        Operador->>API: Lava de novo e segue para a secagem
+    end
+    Operador->>API: Marca pronto para devolver
+    Atendente->>API: Confirma que o cliente recebeu
+    API-->>WhatsApp: Avisa a devolução
+```
+
+A peça, do começo ao fim:
+
+```mermaid
+flowchart LR
+    A[WhatsApp] --> B[Orçamento]
+    B --> C[Etiqueta]
+    C --> D[Lavagem]
+    D --> E[Secagem]
+    E --> F[Devolução]
+    D --> G[Relavagem]
+    E --> G
+    G --> D
+```
+
+| Quem | O que faz no painel |
+|---|---|
+| Atendente | Abre o pedido, gera a etiqueta e muda a etapa |
+| Operador | No mesmo pedido, tira a foto e passa ou volta a etapa |
+| Administrador | O pedido e os cadastros, inclusive as etapas |
+
+O número interno é o do pedido (`TP-000001`). A etiqueta é esse número mais a peça (`TP-000001-1`). As mensagens ao cliente só saem com o WhatsApp configurado.
+
 ## Desenvolvimento
 
 Comandos rodados dentro de `app/`:
@@ -68,11 +121,11 @@ Cole `flow_public.pem` na criptografia do número. O container lê `flow_private
 
 ### Usuários do painel
 
-Não há cadastro pela tela. O usuário é criado no servidor; sem senha informada, uma aleatória é gerada e mostrada uma vez. Rodar de novo com o mesmo e-mail redefine a senha e encerra as sessões abertas.
+O administrador cria atendente e operador em **Cadastros → Usuários**. A senha em branco é gerada e mostrada uma vez. O mesmo cadastro também pode ser feito no servidor; sem senha informada, uma aleatória é gerada e mostrada uma vez. Rodar de novo com o mesmo e-mail redefine a senha e encerra as sessões abertas.
 
 ```bash
 cd infra
-docker compose exec tapete-api node apps/api/dist/cli/criar-admin.js email@dominio.com "Nome" admin      # ou atendente
+docker compose exec tapete-api node apps/api/dist/cli/criar-admin.js email@dominio.com "Nome" admin      # atendente ou operador
 ```
 
 Senhas guardadas com scrypt. Sessão por cookie `HttpOnly` de 12 horas, renovada a cada uso. Após 5 senhas erradas, o usuário fica bloqueado por 15 minutos.

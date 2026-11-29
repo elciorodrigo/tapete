@@ -83,7 +83,12 @@ export function Configuracoes({ podeEditar }: { podeEditar: boolean }) {
 
   return (
     <>
-      <h1>Configurações</h1>
+      <header className="pagina-topo">
+        <div>
+          <h1>Configurações</h1>
+          <p className="descricao">Mensagens, etapas e opções do sistema.</p>
+        </div>
+      </header>
       {erro && <p className="erro">{erro}</p>}
       {!grupos && !erro && <p>Carregando…</p>}
       {grupos && (

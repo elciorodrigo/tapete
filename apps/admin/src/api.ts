@@ -1,6 +1,11 @@
 const base = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
 
-export type Usuario = { id: number; name: string; email: string; role: "admin" | "atendente" };
+export type Papel = "admin" | "atendente" | "operador";
+export type Usuario = { id: number; name: string; email: string; role: Papel };
+
+export function urlApi(path: string): string {
+  return `${base}${path}`;
+}
 
 export function api(path: string, init?: RequestInit): Promise<Response> {
   return fetch(`${base}${path}`, {

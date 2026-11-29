@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, urlApi } from "../api";
 import { centavosBRL, dataHora } from "../formato";
 
 type Pedido = {
@@ -24,12 +24,42 @@ type Etapa = { id: number; nome: string; mensagem: string };
 
 type ItemPedido = { nome: string; medidas: string; adicionais: string; valor_cents: number };
 
-type EventoPedido = { de: string | null; para: string; em: string; por: string | null };
+type EventoPedido = { de: string | null; para: string; motivo?: string | null; em: string; por: string | null };
+
+type PecaPedido = {
+  id: number;
+  etiqueta: string;
+  nome: string;
+  medidas: string;
+  fase: string;
+  problema: string;
+  relavagens: number;
+  fotos: number[];
+};
+
+async function comprimir(arquivo: File): Promise<string> {
+  const bitmap = await createImageBitmap(arquivo);
+  const escala = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * escala));
+  canvas.height = Math.max(1, Math.round(bitmap.height * escala));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Não foi possível preparar a foto.");
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.72));
+  if (!blob) throw new Error("Não foi possível preparar a foto.");
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binario = "";
+  for (const byte of bytes) binario += String.fromCharCode(byte);
+  return `data:image/jpeg;base64,${btoa(binario)}`;
+}
 
 type Detalhe = Pedido & {
   unidade: string;
   periodo: string | null;
   itens: ItemPedido[];
+  pecas: PecaPedido[];
   subtotal_cents: number;
   taxa_cents: number;
   ajuste_cents: number;
@@ -58,10 +88,6 @@ function idDaUrl(): number | null {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-function previaMensagem(texto: string, numero: string, total: string): string {
-  return texto.replaceAll("{numero}", numero).replaceAll("{total}", total);
-}
-
 function nomeEvento(status: string): string {
   return ANTIGOS[status] ?? status;
 }
@@ -73,9 +99,11 @@ function telefoneVisivel(telefone: string): string {
   return telefone;
 }
 
-export function Pedidos() {
+export function Pedidos({ podeCancelar, podeEtiquetar }: { podeCancelar: boolean; podeEtiquetar: boolean }) {
   const [pedidoId, setPedidoId] = useState<number | null>(idDaUrl);
   const [pedidos, setPedidos] = useState<Pedido[] | null>(null);
+  const [etapas, setEtapas] = useState<Etapa[]>([]);
+  const [filtro, setFiltro] = useState<number | "todos" | "novos">("todos");
   const [erro, setErro] = useState("");
 
   useEffect(() => {
@@ -100,6 +128,13 @@ export function Pedidos() {
       }
     }
     void carregar();
+    api("/admin/api/configuracoes")
+      .then(async (res) => {
+        if (!res.ok) return;
+        const json = (await res.json()) as { etapas: Etapa[] };
+        if (ativo) setEtapas(json.etapas);
+      })
+      .catch(() => {});
     const timer = window.setInterval(() => void carregar(), 10000);
     window.addEventListener("focus", carregar);
     return () => {
@@ -113,6 +148,8 @@ export function Pedidos() {
     return (
       <DetalhePedido
         id={pedidoId}
+        podeCancelar={podeCancelar}
+        podeEtiquetar={podeEtiquetar}
         onAtualizado={(info) => setPedidos((atual) => atual?.map((p) => (p.id === pedidoId ? { ...p, ...info } : p)) ?? null)}
       />
     );
@@ -120,68 +157,69 @@ export function Pedidos() {
 
   return (
     <>
-      <h1>Pedidos</h1>
+      <header className="pagina-topo">
+        <div>
+          <h1>Pedidos</h1>
+          <p className="descricao">O orçamento do WhatsApp vira um pedido. A etapa dele se edita em Configurações.</p>
+        </div>
+      </header>
+      <div className="filtros">
+        <button type="button" className={filtro === "todos" ? "ativo" : "botao-secundario"} onClick={() => setFiltro("todos")}>Todos</button>
+        <button type="button" className={filtro === "novos" ? "ativo" : "botao-secundario"} onClick={() => setFiltro("novos")}>Novos</button>
+        {etapas.map((etapa) => (
+          <button key={etapa.id} type="button" className={filtro === etapa.id ? "ativo" : "botao-secundario"} onClick={() => setFiltro(etapa.id)}>
+            {etapa.nome}
+          </button>
+        ))}
+      </div>
       {erro && <p className="erro">{erro}</p>}
       {pedidos === null && !erro && <p>Carregando…</p>}
       {pedidos?.length === 0 && (
         <div className="vazio">
           <p className="vazio-titulo">Nenhum pedido ainda</p>
-          <p>Os orçamentos confirmados no WhatsApp aparecem aqui.</p>
+          <p>Quando o cliente terminar o orçamento no WhatsApp, ele aparece aqui.</p>
         </div>
       )}
-      {!!pedidos?.length && (
-        <div className="bloco">
-          <table className="tabela">
-            <thead>
-              <tr>
-                <th>Pedido</th>
-                <th>Cliente</th>
-                <th>Itens</th>
-                <th>Total</th>
-                <th>Etapa</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody>
-              {pedidos.map((p) => (
-                <tr key={p.id}>
-                  <td>
-                    <strong>{p.numero}</strong>
-                    <small className="pedido-detalhe">{dataHora(p.criado_em)}</small>
-                  </td>
-                  <td>
-                    {p.contato || p.cliente}
-                    <small className="pedido-detalhe">
-                      {p.telefone === "preview" ? "Aguardando o número do WhatsApp" : p.telefone}
-                    </small>
-                  </td>
-                  <td>{p.resumo || "—"}</td>
-                  <td>{centavosBRL(p.total_cents)}</td>
-                  <td><span className="pedido-status">{p.etapa}</span></td>
-                  <td><a className="ver-pedido" href={`#pedidos/${p.id}`}>Ver</a></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+      {!!pedidos?.length && pedidos.filter((p) => filtro === "todos" || (filtro === "novos" ? p.etapa_id == null && !p.cancelado : p.etapa_id === filtro)).length === 0 && (
+        <div className="vazio">
+          <p className="vazio-titulo">Nada nesta fila</p>
         </div>
       )}
+      <div className="lista-pedidos">
+        {pedidos?.filter((p) => filtro === "todos" || (filtro === "novos" ? p.etapa_id == null && !p.cancelado : p.etapa_id === filtro)).map((p) => (
+          <a className="cartao-pedido" key={p.id} href={`#pedidos/${p.id}`}>
+            <div className="cartao-pedido-topo">
+              <strong>{p.numero}</strong>
+              <span className="pedido-status">{p.etapa}</span>
+            </div>
+            <span>{p.contato || p.cliente}</span>
+            <small>{p.resumo || "Sem tapete"} · {centavosBRL(p.total_cents)} · {dataHora(p.criado_em)}</small>
+          </a>
+        ))}
+      </div>
     </>
   );
 }
 
 function DetalhePedido({
   id,
+  podeCancelar,
+  podeEtiquetar,
   onAtualizado,
 }: {
   id: number;
+  podeCancelar: boolean;
+  podeEtiquetar: boolean;
   onAtualizado: (info: { etapa_id: number | null; etapa: string; cancelado: boolean }) => void;
 }) {
   const [pedido, setPedido] = useState<Detalhe | null>(null);
-  const [escolha, setEscolha] = useState<number | "">("");
   const [erro, setErro] = useState("");
   const [aviso, setAviso] = useState("");
   const [avisoOk, setAvisoOk] = useState(true);
   const [mudando, setMudando] = useState(false);
+  const [etiquetando, setEtiquetando] = useState(false);
+  const [motivo, setMotivo] = useState("");
+  const [voltar, setVoltar] = useState(false);
 
   useEffect(() => {
     let ativo = true;
@@ -194,9 +232,6 @@ function DetalhePedido({
         const json = (await res.json()) as Detalhe;
         if (!ativo) return;
         setPedido(json);
-        const indice = json.etapas.findIndex((e) => e.id === json.etapa_id);
-        const seguinte = json.etapas[indice + 1] ?? json.etapas[0];
-        setEscolha(seguinte && seguinte.id !== json.etapa_id ? seguinte.id : "");
       })
       .catch((e: Error) => {
         if (ativo) setErro(e.message);
@@ -206,7 +241,7 @@ function DetalhePedido({
     };
   }, [id]);
 
-  async function mudarEtapa(corpo: { etapa_id: number } | { cancelar: true }) {
+  async function mudarEtapa(corpo: { etapa_id: number; voltar?: boolean; motivo?: string } | { cancelar: true }) {
     if (!pedido) return;
     setMudando(true);
     setAviso("");
@@ -228,12 +263,68 @@ function DetalhePedido({
     setPedido({
       ...pedido,
       ...info,
-      eventos: [...pedido.eventos, { de: pedido.etapa, para: info.etapa, em: new Date().toISOString(), por: null }],
+      eventos: [...pedido.eventos, {
+        de: pedido.etapa,
+        para: info.etapa,
+        motivo: "voltar" in corpo ? corpo.motivo : null,
+        em: new Date().toISOString(),
+        por: null,
+      }],
     });
     onAtualizado(info);
-    const escolhida = "etapa_id" in corpo ? pedido.etapas.find((e) => e.id === corpo.etapa_id) : undefined;
-    setAvisoOk(!json.aviso);
-    setAviso(json.aviso || (escolhida?.mensagem.trim() ? "Cliente avisado no WhatsApp." : "Etapa atualizada."));
+    const falhaWhats = json.aviso && !json.aviso.includes("não configurado") ? json.aviso : "";
+    setAvisoOk(!falhaWhats);
+    setMotivo("");
+    setVoltar(false);
+    setAviso(falhaWhats || ("cancelar" in corpo ? "Pedido cancelado." : "Etapa atualizada."));
+  }
+
+  async function enviarFoto(peca: PecaPedido, arquivo: File) {
+    if (!pedido) return;
+    setMudando(true);
+    setAviso("");
+    try {
+      const imagem = await comprimir(arquivo);
+      const res = await api(`/admin/api/pecas/${peca.id}/fotos`, { method: "POST", body: JSON.stringify({ imagem }) });
+      const json = (await res.json().catch(() => ({}))) as { id?: number; erro?: string };
+      if (!res.ok || !json.id) throw new Error(json.erro || "Não foi possível guardar a foto.");
+      setPedido({
+        ...pedido,
+        pecas: pedido.pecas.map((item) => (item.id === peca.id ? { ...item, fotos: [...item.fotos, json.id!] } : item)),
+      });
+    } catch (e) {
+      setAvisoOk(false);
+      setAviso(e instanceof Error ? e.message : "Não foi possível guardar a foto.");
+    } finally {
+      setMudando(false);
+    }
+  }
+
+  async function etiquetar() {
+    if (!pedido) return;
+    setEtiquetando(true);
+    setAviso("");
+    const res = await api(`/admin/api/pedidos/${pedido.id}/etiquetar`, { method: "POST" });
+    const json = (await res.json().catch(() => ({}))) as {
+      pecas?: PecaPedido[];
+      aviso?: string | null;
+      erro?: string;
+      etapa_id?: number | null;
+      etapa?: string;
+    };
+    setEtiquetando(false);
+    if (!res.ok || !json.pecas) {
+      setAvisoOk(false);
+      setAviso(json.erro || "Não foi possível gerar as etiquetas.");
+      return;
+    }
+    const etapa = json.etapa || pedido.etapas[0]?.nome || pedido.etapa;
+    const etapaId = json.etapa_id ?? pedido.etapas[0]?.id ?? pedido.etapa_id;
+    setPedido({ ...pedido, pecas: json.pecas, etapa, etapa_id: etapaId });
+    onAtualizado({ etapa_id: etapaId, etapa, cancelado: false });
+    const falhaWhats = json.aviso && !json.aviso.includes("não configurado") ? json.aviso : "";
+    setAvisoOk(!falhaWhats);
+    setAviso(falhaWhats || "Etiquetas geradas. O pedido entrou na primeira etapa.");
   }
 
   if (erro) {
@@ -249,9 +340,6 @@ function DetalhePedido({
   if (!pedido) return <p>Carregando…</p>;
 
   const total = centavosBRL(pedido.total_cents);
-  const indiceAtual = pedido.etapas.findIndex((e) => e.id === pedido.etapa_id);
-  const escolhida = pedido.etapas.find((e) => e.id === escolha);
-  const textoAviso = escolhida?.mensagem.trim() ? previaMensagem(escolhida.mensagem, pedido.numero, total) : "";
   const nome = pedido.contato || pedido.cliente;
   const telefone = pedido.telefone === "preview" ? "" : telefoneVisivel(pedido.telefone);
 
@@ -280,16 +368,62 @@ function DetalhePedido({
         <p className="pedido-cancelado">Pedido cancelado</p>
       ) : (
         <ol className="trilha">
-          <li className={pedido.etapa_id ? "feita" : "atual"}>Recebido</li>
-          {pedido.etapas.map((etapa, i) => (
-            <li key={etapa.id} className={i < indiceAtual ? "feita" : i === indiceAtual ? "atual" : undefined}>
-              {etapa.nome}
-            </li>
-          ))}
+          {pedido.etapas.map((etapa, i) => {
+            const indice = pedido.etapas.findIndex((item) => item.id === pedido.etapa_id);
+            return (
+              <li key={etapa.id} className={indice >= 0 && i < indice ? "feita" : i === indice ? "atual" : undefined}>
+                {etapa.nome}
+              </li>
+            );
+          })}
         </ol>
       )}
 
       <div className="pedido-grade">
+        <section className="bloco">
+          <h2>Etiquetas</h2>
+          {pedido.pecas.length === 0 ? (
+            <>
+              <p className="descricao">O número interno é {pedido.numero}. Cada tapete recebe uma etiqueta e o pedido entra na primeira etapa.</p>
+              {podeEtiquetar && (
+              <button type="button" disabled={etiquetando || pedido.cancelado} onClick={() => void etiquetar()}>
+                {etiquetando ? "Gerando…" : "Gerar etiquetas"}
+              </button>
+              )}
+            </>
+          ) : (
+            <ul className="lista-pecas">
+              {pedido.pecas.map((peca) => (
+                <li key={peca.id}>
+                  <strong className="etiqueta-codigo">{peca.etiqueta}</strong>
+                  <span>{peca.nome}{peca.medidas ? ` · ${peca.medidas}` : ""}</span>
+                  {peca.fotos.length > 0 && (
+                    <div className="fotos">
+                      {peca.fotos.map((foto) => (
+                        <img key={foto} src={urlApi(`/admin/api/pecas/${peca.id}/fotos/${foto}`)} alt="" />
+                      ))}
+                    </div>
+                  )}
+                  <label className="botao-foto">
+                    Tirar foto
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      disabled={mudando}
+                      onChange={(e) => {
+                        const arquivo = e.target.files?.[0];
+                        e.target.value = "";
+                        if (arquivo) void enviarFoto(peca, arquivo);
+                      }}
+                    />
+                  </label>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
         <section className="bloco">
           <h2>Tapetes</h2>
           <table className="tabela">
@@ -333,30 +467,48 @@ function DetalhePedido({
           </section>
 
           <section className="bloco pedido-acao">
-            <h2>Mover etapa</h2>
-            {pedido.etapas.length > 0 && (
-              <label>
-                Etapa
-                <select value={escolha} onChange={(e) => setEscolha(e.target.value ? Number(e.target.value) : "")}>
-                  <option value="">Escolha</option>
-                  {pedido.etapas.map((etapa) => (
-                    <option key={etapa.id} value={etapa.id}>{etapa.nome}</option>
-                  ))}
-                </select>
-              </label>
+            <h2>Etapa</h2>
+            {!pedido.cancelado && pedido.etapas.length > 0 && (
+              <>
+                {(() => {
+                  const indice = pedido.etapas.findIndex((item) => item.id === pedido.etapa_id);
+                  const proxima = pedido.etapas[indice + 1];
+                  const anterior = indice > 0 ? pedido.etapas[indice - 1] : undefined;
+                  return (
+                    <>
+                      {proxima && (
+                        <button type="button" disabled={mudando} onClick={() => void mudarEtapa({ etapa_id: proxima.id })}>
+                          Passar para {proxima.nome}
+                        </button>
+                      )}
+                      {anterior && !voltar && (
+                        <button type="button" className="botao-secundario" disabled={mudando} onClick={() => setVoltar(true)}>
+                          Voltar para {anterior.nome}
+                        </button>
+                      )}
+                      {anterior && voltar && (
+                        <div className="relavar">
+                          <label>
+                            O que aconteceu
+                            <input value={motivo} placeholder="Mancha, cheiro, fio solto…" onChange={(e) => setMotivo(e.target.value)} />
+                          </label>
+                          <button
+                            type="button"
+                            className="botao-secundario"
+                            disabled={mudando}
+                            onClick={() => void mudarEtapa({ etapa_id: anterior.id, voltar: true, motivo })}
+                          >
+                            Confirmar volta
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </>
             )}
-            {textoAviso && (
-              <div className="aviso-whats">
-                <small>Mensagem para {nome}</small>
-                <p>{textoAviso}</p>
-              </div>
-            )}
-            {escolhida && !textoAviso && <p className="pedido-detalhe">Essa etapa não envia mensagem.</p>}
-            <button type="button" disabled={mudando || !escolhida} onClick={() => escolhida && mudarEtapa({ etapa_id: escolhida.id })}>
-              {mudando ? "Salvando…" : "Atualizar etapa"}
-            </button>
             {aviso && <p className={avisoOk ? "pedido-ok" : "erro"}>{aviso}</p>}
-            {!pedido.cancelado && (
+            {podeCancelar && !pedido.cancelado && (
               <button type="button" className="botao-perigo" disabled={mudando} onClick={() => mudarEtapa({ cancelar: true })}>
                 Cancelar pedido
               </button>
@@ -365,7 +517,10 @@ function DetalhePedido({
               <ul className="historico">
                 {pedido.eventos.map((evento, i) => (
                   <li key={`${evento.em}-${i}`}>
-                    <span>{nomeEvento(evento.para)}</span>
+                    <span>
+                      {nomeEvento(evento.para)}
+                      {evento.motivo ? <em className="motivo-etapa">{evento.motivo}</em> : null}
+                    </span>
                     <small>{dataHora(evento.em)}{evento.por ? ` · ${evento.por}` : ""}</small>
                   </li>
                 ))}

@@ -6,6 +6,7 @@ import { listarEtapas, salvarEtapas } from "../etapas.js";
 import { avisarEtapa } from "../whatsapp/avisos.js";
 import { whatsappDaApi } from "../whatsapp/registro.js";
 import { exigirSessao } from "./auth.js";
+import { pecasDoPedido } from "./operacao.js";
 
 type Linha = {
   id: string;
@@ -113,7 +114,12 @@ export async function rotasPedidos(app: FastifyInstance): Promise<void> {
     },
   );
 
-  app.patch<{ Params: { id: string }; Body: { etapa_id?: number; cancelar?: boolean } }>("/admin/api/pedidos/:id", async (req, reply) => {
+  app.patch<{ Params: { id: string }; Body: { etapa_id?: number; cancelar?: boolean; voltar?: boolean; motivo?: string } }>(
+    "/admin/api/pedidos/:id",
+    async (req, reply) => {
+    if (req.body?.cancelar && req.usuario!.role === "operador") {
+      return reply.code(403).send({ erro: "O operador não cancela pedido." });
+    }
     const id = Number(req.params.id);
     if (!Number.isInteger(id)) return reply.code(400).send({ erro: "Pedido inválido" });
 
@@ -142,19 +148,25 @@ export async function rotasPedidos(app: FastifyInstance): Promise<void> {
     const etapa = (await listarEtapas(pool)).find((e) => e.id === etapaId);
     if (!etapa) return reply.code(400).send({ erro: "Essa etapa não existe mais" });
 
+    const voltar = req.body?.voltar === true;
+    const motivo = typeof req.body?.motivo === "string" ? req.body.motivo.trim() : "";
+    if (voltar && motivo.length < 3) return reply.code(400).send({ erro: "Diga o que aconteceu para voltar a etapa." });
+
     await pool.query("update quotes set etapa_id = $2, status = $3, updated_at = now() where id = $1", [id, etapa.id, etapa.nome]);
     await pool.query(
       `insert into order_events (quote_id, from_status, to_status, user_id, notify, message)
-       values ($1, $2, $3, $4, true, $3)`,
-      [id, pedido.status, etapa.nome, req.usuario!.id],
+       values ($1, $2, $3, $4, $5, $6)`,
+      [id, pedido.status, etapa.nome, req.usuario!.id, !voltar, voltar ? motivo : etapa.nome],
     );
 
-    const aviso = await avisarEtapa(
-      pool,
-      whatsapp,
-      { id, number: pedido.number, waId: pedido.wa_id, modality: pedido.modality, totalCents: pedido.total_cents },
-      etapa.mensagem,
-    );
+    const aviso = voltar
+      ? null
+      : await avisarEtapa(
+          pool,
+          whatsapp,
+          { id, number: pedido.number, waId: pedido.wa_id, modality: pedido.modality, totalCents: pedido.total_cents },
+          etapa.mensagem,
+        );
     return { etapa_id: etapa.id, etapa: etapa.nome, cancelado: false, aviso };
   });
 
@@ -175,8 +187,8 @@ export async function rotasPedidos(app: FastifyInstance): Promise<void> {
     );
     const pedido = rows[0];
     if (!pedido) return reply.code(404).send({ erro: "Pedido não encontrado" });
-    const eventos = await pool.query<{ from_status: string | null; to_status: string; created_at: Date; nome: string | null }>(
-      `select e.from_status, e.to_status, e.created_at, u.name as nome
+    const eventos = await pool.query<{ from_status: string | null; to_status: string; message: string | null; created_at: Date; nome: string | null }>(
+      `select e.from_status, e.to_status, e.message, e.created_at, u.name as nome
          from order_events e
          left join admin_users u on u.id = e.user_id
         where e.quote_id = $1
@@ -205,9 +217,11 @@ export async function rotasPedidos(app: FastifyInstance): Promise<void> {
       cancelado: pedido.status === "CANCELADO",
       etapas: await listarEtapas(pool),
       criado_em: pedido.created_at.toISOString(),
+      pecas: await pecasDoPedido(id),
       eventos: eventos.rows.map((e) => ({
         de: e.from_status,
         para: e.to_status,
+        motivo: e.message && e.message !== e.to_status ? e.message : null,
         em: e.created_at.toISOString(),
         por: e.nome,
       })),

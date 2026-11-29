@@ -11,7 +11,7 @@ import { normalizarTelefone } from "../whatsapp/cliente.js";
 import { whatsappDaApi } from "../whatsapp/registro.js";
 import { carregarChavePrivada, chaveDePem, cifrarResposta, decifrarPedido } from "./cripto.js";
 import { gravarPedido } from "./pedidos.js";
-import { SessaoInvalida, obterOuCriarSessao, salvarEstado } from "./sessoes.js";
+import { SessaoInvalida, obterOuCriarSessao, reabrirSessao, salvarEstado } from "./sessoes.js";
 import { consultarViaCep, estadoInicial, tratarFluxo } from "./telas.js";
 
 let chaveCache: KeyObject | null = null;
@@ -108,9 +108,21 @@ export async function rotasFlow(app: FastifyInstance): Promise<void> {
       throw err;
     }
 
+    const dados = body.data && typeof body.data === "object" && !Array.isArray(body.data) ? (body.data as Record<string, unknown>) : {};
+    const step = typeof dados.step === "string" ? dados.step : "";
+    const repetirConfirmacao =
+      step === "CONFIRMAR" && sessao.fechadaEm != null && Date.now() - sessao.fechadaEm.getTime() < 30_000;
+    const outroOrcamento = body.action === "INIT" || (sessao.fechadaEm != null && step === "CEP");
+    if (outroOrcamento) {
+      await reabrirSessao(pool, flowToken);
+      sessao = { ...sessao, estado: estadoInicial(), quoteId: null, fechadaEm: null };
+    }
+
     let efeito;
     try {
-      efeito = await tratarFluxo(body, sessao.estado, catalogo(), flowToken, consultarViaCep);
+      efeito = await tratarFluxo(body, sessao.estado, catalogo(), flowToken, consultarViaCep, {
+        repetirConfirmacao: repetirConfirmacao && !outroOrcamento,
+      });
     } catch (err) {
       app.log.error({ err, screen: body.screen }, "flow não tratado");
       return responder({

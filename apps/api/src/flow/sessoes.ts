@@ -7,6 +7,7 @@ export type Sessao = {
   waId: string;
   estado: EstadoFluxo;
   quoteId: number | null;
+  fechadaEm: Date | null;
 };
 
 function estadoDe(valor: unknown): EstadoFluxo {
@@ -36,14 +37,29 @@ export async function obterOuCriarSessao(pool: Pool, flowToken: string, waId = "
       [flowToken, waId],
     );
   }
-  const { rows } = await pool.query<{ wa_id: string; state: unknown; quote_id: string | null; valida: boolean }>(
-    `select wa_id, state, quote_id, expires_at > now() as valida
+  const { rows } = await pool.query<{ wa_id: string; state: unknown; quote_id: string | null; closed_at: Date | null; valida: boolean }>(
+    `select wa_id, state, quote_id, closed_at, expires_at > now() as valida
        from flow_sessions where flow_token = $1`,
     [flowToken],
   );
   const row = rows[0];
   if (!row || !row.valida) throw new SessaoInvalida();
-  return { waId: row.wa_id, estado: estadoDe(row.state), quoteId: row.quote_id == null ? null : Number(row.quote_id) };
+  return {
+    waId: row.wa_id,
+    estado: estadoDe(row.state),
+    quoteId: row.quote_id == null ? null : Number(row.quote_id),
+    fechadaEm: row.closed_at,
+  };
+}
+
+/** O mesmo flow_token volta quando a pessoa abre outro orçamento. A sessão antiga não pode seguir valendo. */
+export async function reabrirSessao(pool: Pool, flowToken: string): Promise<void> {
+  await pool.query(
+    `update flow_sessions
+        set state = '{"itens":[]}'::jsonb, quote_id = null, closed_at = null, updated_at = now()
+      where flow_token = $1`,
+    [flowToken],
+  );
 }
 
 export async function salvarEstado(pool: Pool, flowToken: string, estado: EstadoFluxo): Promise<void> {

@@ -268,6 +268,52 @@ const MIGRACOES: { id: string; sql: string }[] = [
       end $$;
     `,
   },
+  {
+    id: "010_operacao",
+    sql: `
+      do $$
+      declare nome text;
+      begin
+        select conname into nome
+          from pg_constraint
+         where conrelid = 'admin_users'::regclass
+           and contype = 'c'
+           and pg_get_constraintdef(oid) like '%role%';
+        if nome is not null then
+          execute format('alter table admin_users drop constraint %I', nome);
+        end if;
+      end $$;
+
+      alter table admin_users
+        add constraint admin_users_role_check check (role in ('admin', 'atendente', 'operador'));
+
+      create table pecas (
+        id          bigserial primary key,
+        quote_id    bigint not null references quotes(id) on delete cascade,
+        indice      int not null,
+        etiqueta    text not null unique,
+        nome        text not null,
+        medidas     text not null default '',
+        fase        text not null check (fase in ('lavagem', 'secagem', 'relavagem', 'pronta', 'devolvida')),
+        problema    text not null default '',
+        relavagens  int not null default 0,
+        updated_at  timestamptz not null default now(),
+        unique (quote_id, indice)
+      );
+      create index pecas_fase on pecas(fase);
+
+      create table peca_fotos (
+        id          bigserial primary key,
+        peca_id     bigint not null references pecas(id) on delete cascade,
+        fase        text not null,
+        mime        text not null,
+        bytes       bytea not null,
+        created_at  timestamptz not null default now(),
+        user_id     bigint references admin_users(id) on delete set null
+      );
+      create index peca_fotos_peca_id on peca_fotos(peca_id);
+    `,
+  },
 ];
 
 export async function migrar(pool: Pool): Promise<string[]> {
