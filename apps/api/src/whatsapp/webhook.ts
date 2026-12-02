@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { salvarCliente, vincularPedido, vincularPedidoSemTelefone } from "../clientes.js";
 import { config } from "../config.js";
@@ -143,6 +143,8 @@ export async function rotasWebhook(app: FastifyInstance): Promise<void> {
             await concluirFlow(msg.from, nome, msg.interactive.nfm_reply?.response_json, whatsapp, app.log);
           } else if (novo.rowCount === 1) {
             await vincularPedidoSemTelefone(pool, msg.from, nome);
+            const enviado = await whatsapp.enviarFlow(msg.from, randomUUID());
+            if (!enviado.ok) app.log.warn({ erro: enviado.erro, waId: msg.from }, "novo flow não enviado");
           }
         }
       }

@@ -27,23 +27,25 @@ export async function obterOuCriarSessao(pool: Pool, flowToken: string, waId = "
   await pool.query(
     `insert into flow_sessions (flow_token, wa_id, state, expires_at)
      values ($1, $2, '{"itens":[]}'::jsonb, now() + interval '7 days')
-     on conflict (flow_token) do nothing`,
+     on conflict (flow_token) do update
+       set expires_at = now() + interval '7 days',
+           state = case when flow_sessions.expires_at > now() then flow_sessions.state else '{"itens":[]}'::jsonb end,
+           quote_id = case when flow_sessions.expires_at > now() then flow_sessions.quote_id else null end,
+           closed_at = case when flow_sessions.expires_at > now() then flow_sessions.closed_at else null end,
+           wa_id = case
+             when flow_sessions.wa_id = 'preview' and excluded.wa_id <> 'preview' then excluded.wa_id
+             else flow_sessions.wa_id
+           end,
+           updated_at = now()`,
     [flowToken, waId],
   );
-  if (waId !== "preview") {
-    await pool.query(
-      `update flow_sessions set wa_id = $2, updated_at = now()
-        where flow_token = $1 and wa_id = 'preview'`,
-      [flowToken, waId],
-    );
-  }
-  const { rows } = await pool.query<{ wa_id: string; state: unknown; quote_id: string | null; closed_at: Date | null; valida: boolean }>(
-    `select wa_id, state, quote_id, closed_at, expires_at > now() as valida
+  const { rows } = await pool.query<{ wa_id: string; state: unknown; quote_id: string | null; closed_at: Date | null }>(
+    `select wa_id, state, quote_id, closed_at
        from flow_sessions where flow_token = $1`,
     [flowToken],
   );
   const row = rows[0];
-  if (!row || !row.valida) throw new SessaoInvalida();
+  if (!row) throw new SessaoInvalida();
   return {
     waId: row.wa_id,
     estado: estadoDe(row.state),
@@ -56,7 +58,8 @@ export async function obterOuCriarSessao(pool: Pool, flowToken: string, waId = "
 export async function reabrirSessao(pool: Pool, flowToken: string): Promise<void> {
   await pool.query(
     `update flow_sessions
-        set state = '{"itens":[]}'::jsonb, quote_id = null, closed_at = null, updated_at = now()
+        set state = '{"itens":[]}'::jsonb, quote_id = null, closed_at = null,
+            expires_at = now() + interval '7 days', updated_at = now()
       where flow_token = $1`,
     [flowToken],
   );
